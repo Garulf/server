@@ -230,6 +230,7 @@ class EpisodePlayback:
 class YoutubeMusicProvider(RecommendationPayloadMixin, MusicProvider):
     """Provider for Youtube Music."""
 
+    reuse_cached_track_details = True
     _headers: dict[str, str]
     _context: dict[str, Any]
     _cookies: dict[str, str]

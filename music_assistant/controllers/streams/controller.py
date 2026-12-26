@@ -111,6 +111,7 @@ from music_assistant.controllers.streams.constants import (
     pacing_profile,
 )
 from music_assistant.controllers.streams.delivery import ItemDelivery, item_stream_mix_refusal
+from music_assistant.controllers.streams.disk_cache import AudioDiskCache
 from music_assistant.controllers.streams.errors import RadioStreamRefusedError, root_cause
 from music_assistant.controllers.streams.file_stream import (
     FILE_CODECS,
@@ -299,6 +300,7 @@ class StreamsController(CoreController):
         self._publish_addresses: list[str] = []
         # the network as it was at the previous setup, to spot a runtime change
         self._network_fingerprint: tuple[str, str, int, tuple[str, ...]] | None = None
+        self.disk_cache = AudioDiskCache(mass)
         self.audio = StreamsAudio(mass)
         self.audio_processing = AudioProcessingManager(mass)
         self._audio_analysis = AudioAnalysisController(self)
@@ -531,6 +533,37 @@ class StreamsController(CoreController):
         ip_addresses = await get_ip_addresses(include_ipv6=True)
         return (
             ConfigEntry(
+                key="disk_cache_enabled",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=False,
+                category="playback",
+                advanced=True,
+            ),
+            ConfigEntry(
+                key="disk_cache_default_mb",
+                type=ConfigEntryType.INTEGER,
+                default_value=1024,
+                range=(1, 1048576),
+                category="playback",
+                advanced=True,
+            ),
+            ConfigEntry(
+                key="disk_cache_total_mb",
+                type=ConfigEntryType.INTEGER,
+                default_value=10240,
+                range=(1, 1048576),
+                category="playback",
+                advanced=True,
+            ),
+            ConfigEntry(
+                key="disk_cache_default_hours",
+                type=ConfigEntryType.INTEGER,
+                default_value=24,
+                range=(0, 87600),
+                category="playback",
+                advanced=True,
+            ),
+            ConfigEntry(
                 key=CONF_BUFFER_SIZE,
                 type=ConfigEntryType.STRING,
                 default_value=CONF_BUFFER_SIZE_DEFAULT,
@@ -642,6 +675,7 @@ class StreamsController(CoreController):
     async def setup(self, config: CoreConfig) -> None:
         """Async initialize of module."""
         # initialize the audio sub-controller (needs mass.streams to be set)
+        await self.disk_cache.setup(config)
         self.audio.setup()
         self._audio_analysis.setup()
         self._setup_derived_loggers(config)

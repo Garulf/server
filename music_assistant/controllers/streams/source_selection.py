@@ -474,6 +474,17 @@ class SourceSelection:
             # any provider that streams its own items can own the mapping
             try:
                 stream_prov = cast("AudioStreamMixin", provider)
+                if (
+                    media_item.media_type == MediaType.TRACK
+                    and isinstance(provider, MusicProvider)
+                    and provider.reuse_cached_track_details is True
+                    and (
+                        cached := await self.mass.streams.disk_cache.lookup(
+                            provider, mapping.item_id
+                        )
+                    )
+                ):
+                    return cached
                 with request_priority(RequestPriority.HIGH):
                     return await stream_prov.get_stream_details(
                         mapping.item_id, media_item.media_type

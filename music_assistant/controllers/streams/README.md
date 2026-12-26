@@ -196,6 +196,14 @@ The claims of the streams on the queue items they decided to play (see [Buffer L
 
 `AudioProcessingManager`, initialized as `self.audio_processing` on the StreamsController, combines queue processing and per-player output plans into complete `AudioProcessingChain` snapshots attached to `StreamDetails`.
 
+### Audio disk cache
+
+In Streamserver settings, turn on **Enable audio disk cache** under Playback with advanced settings visible. YouTube Music is selected by default. Other streaming providers can opt in under their own advanced settings. Each instance inherits a 1024 MiB budget and a 24-hour lifetime. Set the lifetime to 0 for no age limit. The provider settings use -1 hours and 0 MiB to inherit the server defaults. **Show cache usage** includes active reservations. **Clear audio cache** cancels those writes and removes saved tracks without stopping playback.
+
+The server stores complete encoded HTTP tracks under `encoded_tracks` in its cache directory. A 10240 MiB combined limit applies by default. Both limits evict the least recently played tracks first, even with unlimited lifetime. Age is measured from the original fetch and checked when the provider uses the cache. Disabling caching bypasses existing entries. Clear them separately to reclaim the space.
+
+The cache uses the provider instance, account and track id. YouTube Music can reuse a track before resolving a signed URL. Other providers still resolve stream details for playback reporting and use separate entries for different formats. A miss feeds the same HTTP response to FFmpeg and a temporary file. Only full responses with a known size enter the cache. A seek on a miss, live radio, HLS, custom streams and encrypted inputs keep their usual playback paths. Signed URLs stay in memory. The audio files are unencrypted, so keep the server cache directory private.
+
 ## Radio Stations
 
 `RadioStreams` (`radio.py`) reads radio stations. `resolve_radio_stream()` unwraps the playlist a station url can point to and takes the stream type from the headers of the stream: ICY, legacy Shoutcast, chained Ogg (`IN_BAND`), HLS or plain HTTP. What it finds is cached per url for three hours, but not after a connection error.
