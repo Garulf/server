@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from music_assistant import MusicAssistant
 
 LOGGER = logging.getLogger(__name__)
+DEFAULT_CACHE_HOURS = 30 * 24
 MIB = 1024**2
 CHUNK_SIZE = 128 * 1024
 
@@ -47,7 +48,7 @@ class AudioDiskCache:
         self.store: TrackStore | None = None
         self.enabled = False
         self.default_size = 1024
-        self.default_age = 24
+        self.default_age = DEFAULT_CACHE_HOURS
 
     async def setup(self, config: CoreConfig) -> None:
         """Restore the disk index and apply the global settings."""
@@ -55,7 +56,9 @@ class AudioDiskCache:
         root = Path(self.mass.cache_path) / "encoded_tracks"
         capacity = cast("int", config.get_value("disk_cache_total_mb", 10240)) * MIB
         self.default_size = cast("int", config.get_value("disk_cache_default_mb", 1024))
-        self.default_age = cast("int", config.get_value("disk_cache_default_hours", 24))
+        self.default_age = cast(
+            "int", config.get_value("disk_cache_default_hours", DEFAULT_CACHE_HOURS)
+        )
         enabled = config.get_value("disk_cache_enabled", False) is True
         if not enabled and not await asyncio.to_thread(root.exists):
             return

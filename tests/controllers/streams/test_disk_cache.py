@@ -267,6 +267,7 @@ async def test_cache_settings_and_actions(
         assert enabled["disk_cache_enabled"] is True
     with patch.dict("os.environ", MASS_DISK_CACHE_ENABLED="false"):
         defaults = {e.key: e.default_value for e in await streams_controller.get_config_entries()}
+    assert defaults["disk_cache_default_hours"] == 720
     assert defaults["disk_cache_default_mb"] == 1024
     assert defaults["disk_cache_total_mb"] == 10240
     assert defaults["disk_cache_enabled"] is False
@@ -309,8 +310,36 @@ async def test_age_and_size_overrides(
     await _play(cache, details)
     with patch(
         "music_assistant.controllers.streams.track_store.time.time",
-        return_value=time.time() + 90000,
+        return_value=time.time() + 31 * 86400,
     ):
         assert await cache.lookup(provider, "video")
         provider.config.get_value.side_effect = {"provider_disk_cache": True}.get
         assert await cache.lookup(provider, "video") is None
+
+
+async def test_each_track_expires_thirty_days_after_its_own_fetch(
+    playback: tuple[MagicMock, MagicMock, StreamDetails],
+) -> None:
+    """A replay refreshes eviction priority without renewing the track's lifetime."""
+    mass, provider, details = playback
+    cache = mass.streams.disk_cache
+    start = time.time()
+    day = 86400
+    with patch(
+        "music_assistant.controllers.streams.track_store.time.time", return_value=start
+    ) as now:
+        await _play(cache, details)
+        now.return_value = start + day
+        details.item_id = "second"
+        await _play(cache, details)
+        now.return_value = start + 30 * day - 1
+        hit = await cache.lookup(provider, "video")
+        assert hit is not None
+        source = await cache.resolve(hit, 0)
+        assert isinstance(source, CachedInput)
+        source.file.close()
+        now.return_value += 1
+        assert await cache.lookup(provider, "video") is None
+        assert await cache.lookup(provider, "second") is not None
+        now.return_value += day
+        assert await cache.lookup(provider, "second") is None

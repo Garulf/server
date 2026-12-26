@@ -108,7 +108,7 @@ from music_assistant.controllers.streams.constants import (
     pacing_profile,
 )
 from music_assistant.controllers.streams.delivery import ItemDelivery, item_stream_mix_refusal
-from music_assistant.controllers.streams.disk_cache import AudioDiskCache
+from music_assistant.controllers.streams.disk_cache import DEFAULT_CACHE_HOURS, AudioDiskCache
 from music_assistant.controllers.streams.errors import RadioStreamRefusedError, root_cause
 from music_assistant.controllers.streams.file_stream import (
     FILE_CODECS,
@@ -534,7 +534,7 @@ class StreamsController(CoreController):
             ConfigEntry(
                 key="disk_cache_default_hours",
                 type=ConfigEntryType.INTEGER,
-                default_value=24,
+                default_value=DEFAULT_CACHE_HOURS,
                 range=(0, 87600),
                 category="playback",
                 advanced=True,
