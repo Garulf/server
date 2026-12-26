@@ -126,6 +126,7 @@ from music_assistant.controllers.streams.constants import (
     BufferMode,
     get_standard_crossfade_duration,
 )
+from music_assistant.controllers.streams.disk_cache import AudioDiskCache, CachedInput
 from music_assistant.controllers.streams.errors import RadioStreamRefusedError
 from music_assistant.controllers.streams.inband_titles import keep_title_state
 from music_assistant.controllers.streams.item_claims import ItemClaim, ItemClaims
@@ -4586,8 +4587,15 @@ class StreamsAudio:
         )
 
         # work out audio source for these streamdetails
-        audio_source, seek_position, extra_input_args = await self._resolve_media_stream_source(
+        resolved, seek_position, extra_input_args = await self._resolve_media_stream_source(
             streamdetails, seek_position, extra_input_args
+        )
+
+        cached_file = resolved.file if isinstance(resolved, CachedInput) else None
+        audio_source = (
+            descriptor_path(resolved.file.fileno())
+            if isinstance(resolved, CachedInput)
+            else resolved
         )
 
         # hold what ffmpeg reads of a live source to playback speed: alone it paces a named
@@ -4645,7 +4653,7 @@ class StreamsAudio:
             extra_input_args=extra_input_args,
             collect_log_history=True,
             loglevel=ffmpeg_loglevel,
-            pass_fds=pass_fds,
+            pass_fds=(cached_file.fileno(),) if cached_file else pass_fds,
             verify_ssl=streamdetails.verify_ssl,
         )
 
@@ -4764,6 +4772,8 @@ class StreamsAudio:
         finally:
             for fd in pass_fds:
                 os.close(fd)
+            if cached_file:
+                cached_file.close()
             # An ffmpeg wedged on an input that will never deliver again pays close()'s
             # full drain - some 12 seconds in practice - under a held player lock,
             # before the SIGKILL that was always coming. Once the process has exited
@@ -5215,7 +5225,7 @@ class StreamsAudio:
         streamdetails: StreamDetails,
         seek_position: int,
         extra_input_args: list[str],
-    ) -> tuple[str | AsyncGenerator[bytes], int, list[str]]:
+    ) -> tuple[str | AsyncGenerator[bytes] | CachedInput, int, list[str]]:
         """
         Resolve the input consumed by ffmpeg for the given stream details.
 
@@ -5225,6 +5235,12 @@ class StreamsAudio:
         :return: The ffmpeg input, the remaining seek offset and the ffmpeg input arguments.
         """
         stream_type = streamdetails.stream_type
+        if stream_type == StreamType.HTTP and streamdetails.media_type == MediaType.TRACK:
+            cache = getattr(self.mass.streams, "disk_cache", None)
+            if isinstance(cache, AudioDiskCache) and (
+                source := await cache.resolve(streamdetails, seek_position)
+            ):
+                return source, seek_position, extra_input_args
         if stream_type == StreamType.CUSTOM:
             if streamdetails.media_type == MediaType.AUDIO_SOURCE:
                 audio_source = self._open_audio_source_generator(

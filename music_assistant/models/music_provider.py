@@ -412,6 +412,9 @@ class MusicProvider(MediaCatalogMixin, RecommendationsMixin, AudioStreamMixin, P
     # providers that dedupe entries server-side must override this to False
     playlist_duplicates_supported = True
 
+    # Only providers that need no fresh stream metadata for playback reporting may opt in.
+    reuse_cached_track_details = False
+
     def __init__(
         self,
         mass: MusicAssistant,

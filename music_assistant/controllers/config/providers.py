@@ -288,6 +288,17 @@ class ProviderConfigMixin:
         if provider is None:
             msg = f"Provider {instance_id} is not loaded"
             raise ActionUnavailable(msg)
+        if isinstance(provider, MusicProvider) and action in (
+            "disk_cache_usage",
+            "disk_cache_clear",
+        ):
+            clear = action == "disk_cache_clear"
+            size = await self.mass.streams.disk_cache.usage(instance_id, clear=clear)
+            amount = f"{size / 1024**2:.1f}"
+            return ConfigActionResult(
+                translation_key=action,
+                translation_args=[amount],
+            )
         if (result := await provider.handle_config_action(action)) is None:
             return []
         if isinstance(result, ConfigActionResult):
@@ -537,6 +548,7 @@ class ProviderConfigMixin:
         self._store_default_names(existing["domain"])
         await self.mass.unload_provider(instance_id, True)
         if existing["type"] == "music":
+            await self.mass.streams.disk_cache.usage(instance_id, clear=True)
             # rewrite shortcuts before cleanup removes the items they point at
             await self.mass.music.cleanup_provider_shortcuts(instance_id)
             await self.mass.music.cleanup_provider(instance_id)
@@ -1058,6 +1070,47 @@ class ProviderConfigMixin:
         extra_entries = self._build_sync_entries(
             provider.manifest, provider.supported_features, provider
         )
+        if isinstance(provider, MusicProvider) and provider.is_streaming_provider:
+            extra_entries.extend(
+                (
+                    ConfigEntry(
+                        key="provider_disk_cache",
+                        type=ConfigEntryType.BOOLEAN,
+                        default_value=provider.domain == "ytmusic",
+                        advanced=True,
+                    ),
+                    ConfigEntry(
+                        key="disk_cache_mb",
+                        type=ConfigEntryType.INTEGER,
+                        default_value=0,
+                        range=(0, 1048576),
+                        depends_on="provider_disk_cache",
+                        advanced=True,
+                    ),
+                    ConfigEntry(
+                        key="disk_cache_hours",
+                        type=ConfigEntryType.INTEGER,
+                        default_value=-1,
+                        range=(-1, 87600),
+                        depends_on="provider_disk_cache",
+                        advanced=True,
+                    ),
+                    ConfigEntry(
+                        key="disk_cache_usage",
+                        type=ConfigEntryType.ACTION,
+                        action="disk_cache_usage",
+                        required=False,
+                        advanced=True,
+                    ),
+                    ConfigEntry(
+                        key="disk_cache_clear",
+                        type=ConfigEntryType.ACTION,
+                        action="disk_cache_clear",
+                        required=False,
+                        advanced=True,
+                    ),
+                )
+            )
         all_entries = [
             *DEFAULT_PROVIDER_CONFIG_ENTRIES,
             *extra_entries,

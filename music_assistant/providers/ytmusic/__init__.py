@@ -9,12 +9,12 @@ import logging
 import secrets
 import sys
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import AsyncGenerator, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from io import StringIO
 from itertools import zip_longest
 from pathlib import Path
@@ -172,6 +172,8 @@ YT_PERSONAL_PLAYLISTS = (
 DYNAMIC_PLAYLIST_TRACK_LIMIT = 300
 YTM_PREMIUM_CHECK_TRACK_ID = "dQw4w9WgXcQ"
 PACKAGES_TO_INSTALL = ("yt-dlp[default]", "bgutil-ytdlp-pot-provider")
+STREAM_URL_CACHE_SIZE = 128
+STREAM_URL_REFRESH_MARGIN = 60
 DEFAULT_STREAM_URL_EXPIRATION = 3600  # 1 hour
 
 SUPPORTED_FEATURES = {
@@ -228,6 +230,7 @@ class EpisodePlayback:
 class YoutubeMusicProvider(RecommendationPayloadMixin, MusicProvider):
     """Provider for Youtube Music."""
 
+    reuse_cached_track_details = True
     _headers: dict[str, str]
     _context: dict[str, Any]
     _cookies: dict[str, str]
@@ -1030,13 +1033,23 @@ class YoutubeMusicProvider(RecommendationPayloadMixin, MusicProvider):
         """Return the content details for the given track when it will be streamed."""
         if media_type == MediaType.PODCAST_EPISODE:
             item_id = item_id.split(PODCAST_EPISODE_SPLITTER)[1]
-        stream_format = await self._get_stream_format(item_id=item_id)
+        cached = self._stream_formats.pop(item_id, None)
+        if cached and cached[0] > time.time() + STREAM_URL_REFRESH_MARGIN:
+            expires, stream_format = cached
+        else:
+            stream_format = await self._get_stream_format(item_id=item_id)
+            query = parse_qs(urlparse(stream_format["url"]).query)
+            expires = (
+                int(query["expire"][0])
+                if query.get("expire")
+                else (int(time.time()) + DEFAULT_STREAM_URL_EXPIRATION)
+            )
+        self._stream_formats[item_id] = (expires, stream_format)
+        if len(self._stream_formats) > STREAM_URL_CACHE_SIZE:
+            self._stream_formats.popitem(last=False)
         self.logger.debug("Found stream_format: %s for song %s", stream_format["format"], item_id)
         url = stream_format["url"]
-        expiration = DEFAULT_STREAM_URL_EXPIRATION
-        if parsed := parse_qs(urlparse(url).query):
-            if expire_ts := parsed.get("expire", [None])[0]:
-                expiration = int(expire_ts) - int(time.time())
+        expiration = max(0, int(expires - time.time()) - STREAM_URL_REFRESH_MARGIN)
         stream_details = StreamDetails(
             provider=self.instance_id,
             item_id=item_id,
@@ -1566,6 +1579,11 @@ class YoutubeMusicProvider(RecommendationPayloadMixin, MusicProvider):
             with suppress(ValueError):
                 episode.metadata.release_date = datetime.fromisoformat(release_date)
         return episode
+
+    @cached_property
+    def _stream_formats(self) -> OrderedDict[str, tuple[int, dict[str, Any]]]:
+        """Keep signed URLs in memory for this provider instance only."""
+        return OrderedDict()
 
     async def _get_stream_format(
         self, item_id: str, *, require_login: bool = False

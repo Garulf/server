@@ -1,5 +1,21 @@
 {
   "config_entries": {
+    "disk_cache_enabled": {
+      "label": "Enable audio disk cache",
+      "description": "Keep encoded tracks for repeat playback on enabled music providers. YouTube Music is selected by default. Only enable this where your service permits caching."
+    },
+    "disk_cache_default_mb": {
+      "label": "Default cache size per provider (MiB)",
+      "description": "Each enabled provider inherits this limit unless you set its own size. 1024 MiB equals 1 GiB."
+    },
+    "disk_cache_total_mb": {
+      "label": "Total audio cache size (MiB)",
+      "description": "When the combined cache reaches this limit, the least recently played tracks are removed first."
+    },
+    "disk_cache_default_hours": {
+      "label": "Default cache lifetime (hours)",
+      "description": "Set to 0 to never expire tracks by age. Size limits still apply."
+    },
     "buffer_size": {
       "label": "Audio buffer size",
       "description": "Controls how much audio is buffered in memory. A larger buffer improves playback stability and seeking but uses more memory.\n\n- **Minimal**: Small buffer, recommended for memory-constrained devices.\n- **Balanced**: Moderate buffer, good balance for most systems.\n- **Maximum**: Large buffer, best performance for systems with plenty of memory.",

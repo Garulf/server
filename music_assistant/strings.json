@@ -1,5 +1,25 @@
 {
   "config_entries": {
+    "provider_disk_cache": {
+      "label": "Cache audio on disk",
+      "description": "Requires the audio disk cache in Streamserver settings. Only compatible HTTP tracks are cached."
+    },
+    "disk_cache_mb": {
+      "label": "Audio cache size (MiB)",
+      "description": "Set to 0 to use the server default."
+    },
+    "disk_cache_hours": {
+      "label": "Audio cache lifetime (hours)",
+      "description": "Use -1 for the server default or 0 to never expire tracks by age. Size limits still apply."
+    },
+    "disk_cache_usage": {
+      "label": "Show cache usage",
+      "description": "Includes space reserved for tracks currently playing."
+    },
+    "disk_cache_clear": {
+      "label": "Clear audio cache",
+      "description": "Remove this provider\u2019s cached tracks and cancel pending writes. Playback continues."
+    },
     "username": {
       "label": "Username",
       "description": "The username to authenticate to the remote server."
@@ -531,6 +551,12 @@
     }
   },
   "config_actions": {
+    "disk_cache_usage": {
+      "result": "Using {0} MiB."
+    },
+    "disk_cache_clear": {
+      "result": "Cleared {0} MiB."
+    },
     "reread_all_files": {
       "result": "All files of this source are read again in the background. On a large library, this can take a while."
     }
