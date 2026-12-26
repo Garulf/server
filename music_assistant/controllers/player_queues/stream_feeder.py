@@ -26,7 +26,11 @@ from music_assistant_models.errors import (
 from music_assistant.constants import PlaybackMethod
 from music_assistant.controllers.player_queues.base import _PlayerQueuesBase
 from music_assistant.controllers.players.constants import PlayerLockPurpose
-from music_assistant.controllers.streams.constants import STREAM_SLOT_WAIT_TIMEOUT
+from music_assistant.controllers.streams.constants import (
+    BUFFER_INACTIVITY_TIMEOUT,
+    NEXT_ITEM_LEAD_SECONDS,
+    STREAM_SLOT_WAIT_TIMEOUT,
+)
 
 if TYPE_CHECKING:
     from music_assistant_models.player_queue import PlayerQueue
@@ -41,6 +45,8 @@ class StreamFeederMixin(_PlayerQueuesBase):
         queue_id: str,
         queue_item_id: str,
         capacity_wait_timeout: float = STREAM_SLOT_WAIT_TIMEOUT,
+        *,
+        preloaded: QueueItem | None = None,
     ) -> asyncio.Task[None] | None:
         """
         Prepare the AudioBuffer of the item that follows the given item in the queue.
@@ -52,6 +58,7 @@ class StreamFeederMixin(_PlayerQueuesBase):
         :param queue_item_id: The item whose audio is being streamed or has fully arrived.
         :param capacity_wait_timeout: Seconds the preparation may wait for a free source
             stream slot before it gives up.
+        :param preloaded: The already resolved next item when starting an early cache fill.
         :return: The preparation of the next item's audio, or None when nothing needs preparing.
         """
         next_item = self.get_next_item(queue_id, queue_item_id)
@@ -72,7 +79,12 @@ class StreamFeederMixin(_PlayerQueuesBase):
         async def _do_prepare() -> None:
             try:
                 try:
-                    prepared_item = await self.load_next_queue_item(queue_id, queue_item_id)
+                    if preloaded is not None:
+                        if self.get_next_item(queue_id, queue_item_id) is not preloaded:
+                            return
+                        prepared_item = preloaded
+                    else:
+                        prepared_item = await self.load_next_queue_item(queue_id, queue_item_id)
                 except QueueEmpty:
                     return
                 # unplayable items are skipped, so the prepared item can be a later one
@@ -307,6 +319,7 @@ class StreamFeederMixin(_PlayerQueuesBase):
                     )
                     # enqueue the next item on the player
                     self._enqueue_next_item(queue_id, next_item)
+                    await self._prefetch_next_track(queue, item_id_in_buffer, next_item)
 
             except QueueEmpty:
                 return
@@ -325,6 +338,47 @@ class StreamFeederMixin(_PlayerQueuesBase):
             task_name=task_id,
             abort_existing=True,
         )
+
+    async def _prefetch_next_track(
+        self, queue: PlayerQueue, current_id: str, next_item: QueueItem
+    ) -> None:
+        """Let the normal playback buffer fill the disk cache for just the upcoming track."""
+        details = next_item.streamdetails
+        if (
+            next_item.queue_item_id == current_id
+            or next_item.media_type != MediaType.TRACK
+            or details is None
+            or not self.mass.streams.disk_cache.can_prefetch(details)
+        ):
+            return
+        queue_id = queue.queue_id
+        data = self._queue_data[queue_id]
+        session = data.session_id
+        # Let quick skips settle. An unread buffer expires after five minutes.
+        await asyncio.sleep(5)
+        while (
+            session is not None
+            and self._queue_data.get(queue_id) is data
+            and data.session_id == session
+            and data.last_served_item_id == current_id
+            and queue.state == PlaybackState.PLAYING
+            and (current := queue.current_item) is not None
+            and current.queue_item_id == current_id
+            and current.media_type == MediaType.TRACK
+            and current.duration
+            and self.get_next_item(queue_id, current_id) is next_item
+            and next_item.streamdetails is details
+        ):
+            remaining = (current.duration - queue.corrected_elapsed_time) / queue.playback_speed
+            delay = remaining - (BUFFER_INACTIVITY_TIMEOUT - NEXT_ITEM_LEAD_SECONDS)
+            if delay > 0:
+                await asyncio.sleep(min(delay, 30))
+                continue
+            if self.mass.streams.disk_cache.can_prefetch(details):
+                self.prepare_next_audio_buffer(
+                    queue_id, current_id, capacity_wait_timeout=0, preloaded=next_item
+                )
+            return
 
     def _hands_over_next_item(self, queue: PlayerQueue) -> bool:
         """

@@ -1080,6 +1080,13 @@ class ProviderConfigMixin:
                         advanced=True,
                     ),
                     ConfigEntry(
+                        key="disk_cache_prefetch",
+                        type=ConfigEntryType.BOOLEAN,
+                        default_value=provider.domain == "ytmusic",
+                        depends_on="provider_disk_cache",
+                        advanced=True,
+                    ),
+                    ConfigEntry(
                         key="disk_cache_mb",
                         type=ConfigEntryType.INTEGER,
                         default_value=0,

@@ -2,7 +2,11 @@
   "config_entries": {
     "provider_disk_cache": {
       "label": "Cache audio on disk",
-      "description": "Requires the audio disk cache in Streamserver settings. Only compatible HTTP tracks are cached."
+      "description": "Requires the audio disk cache in Settings > Players > Playback. Only compatible HTTP tracks are cached."
+    },
+    "disk_cache_prefetch": {
+      "label": "Prefetch next track",
+      "description": "Start loading the next track while the current one plays. This can use extra bandwidth if you skip or change the queue."
     },
     "disk_cache_mb": {
       "label": "Audio cache size (MiB)",

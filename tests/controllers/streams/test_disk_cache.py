@@ -280,12 +280,15 @@ async def test_cache_settings_and_actions(
     controller.mass = mass
     entries = {e.key: e for e in controller._wrap_provider_config_entries(provider, ())}
     assert entries["provider_disk_cache"].default_value is True
+    assert entries["disk_cache_prefetch"].default_value is True
+    assert entries["disk_cache_prefetch"].depends_on == "provider_disk_cache"
     assert entries["disk_cache_mb"].default_value == 0
     assert entries["disk_cache_hours"].default_value == -1
     assert entries["disk_cache_hours"].parse_value(0) == 0
     provider.domain = "other"
     other = {e.key: e for e in controller._wrap_provider_config_entries(provider, ())}
     assert other["provider_disk_cache"].default_value is False
+    assert other["disk_cache_prefetch"].default_value is False
     await _play(mass.streams.disk_cache, details)
     with patch.object(controller, "can_manage_provider", return_value=True):
         for action in ("disk_cache_usage", "disk_cache_clear"):
@@ -343,3 +346,37 @@ async def test_each_track_expires_thirty_days_after_its_own_fetch(
         assert await cache.lookup(provider, "second") is not None
         now.return_value += day
         assert await cache.lookup(provider, "second") is None
+
+
+async def test_prefetch_uses_spare_capacity_for_uncached_tracks_only(
+    playback: tuple[MagicMock, MagicMock, StreamDetails],
+) -> None:
+    """Require both cache switches, a free provider slot and a cacheable track."""
+    mass, provider, details = playback
+    cache = mass.streams.disk_cache
+    provider.has_available_stream_slot = True
+    settings = {"provider_disk_cache": True, "disk_cache_prefetch": True}
+    provider.config.get_value.side_effect = settings.get
+    assert cache.can_prefetch(details)
+    for key in settings:
+        settings[key] = False
+        assert not cache.can_prefetch(details)
+        settings[key] = True
+    cache.enabled = False
+    assert not cache.can_prefetch(details)
+    cache.enabled = True
+    provider.has_available_stream_slot = False
+    assert not cache.can_prefetch(details)
+    provider.has_available_stream_slot = True
+    provider.available = False
+    assert not cache.can_prefetch(details)
+    provider.available = True
+    details.seek_position = 5
+    assert not cache.can_prefetch(details)
+    details.seek_position = 0
+    await _play(cache, details)
+    hit = await cache.lookup(provider, details.item_id)
+    assert hit is not None
+    assert not cache.can_prefetch(hit)
+    details.stream_type = StreamType.HLS
+    assert not cache.can_prefetch(details)

@@ -148,6 +148,24 @@ class AudioDiskCache:
             return None
         return self._stream(store, key, limits, details)
 
+    def can_prefetch(self, details: StreamDetails) -> bool:
+        """Use spare capacity for an uncached track that will play from the start."""
+        if (
+            not self.enabled
+            or not self.store
+            or details.seek_position
+            or not self._eligible(details)
+        ):
+            return False
+        provider = self.mass.get_provider(details.provider, return_unavailable=True)
+        return (
+            isinstance(provider, MusicProvider)
+            and provider.available
+            and provider.config.get_value("provider_disk_cache") is True
+            and provider.config.get_value("disk_cache_prefetch") is True
+            and provider.has_available_stream_slot
+        )
+
     def _limits(self, provider: MusicProvider) -> Limits | None:
         if not self.enabled or provider.config.get_value("provider_disk_cache") is not True:
             return None

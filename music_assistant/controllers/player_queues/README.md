@@ -345,10 +345,11 @@ it computes the next index, pre-resolves that item's stream details via the Stre
 hands the next item to the player ahead of time, once the player starts fetching the current one.
 A flow stream has none to hand over, and a player that plays track by track
 (`PlaybackMethod.TRACK_BY_TRACK`, read from the protocol the queue plays through) gets its next
-item once the current one ended. Warming the *next track's* audio buffer is not part of this
-enqueue path — it is triggered by the Streams Controller near the end of the streamed track, or
-once a realtime source delivered all of its audio, via a callback into the queue controller, and
-always targets the item after the streamed one.
+item once the current one ended. For a streaming provider with **Prefetch next track** and disk caching
+enabled, the queue can start filling the next song's playback buffer from the resolved details
+once playback settles. The Streams Controller also requests that buffer near the end of the
+streamed track or once a realtime source delivers all of its audio. These requests reuse a valid
+buffer and join an ongoing preparation for the same item.
 
 Loading the next item marks each item that fails as unavailable and tries the one after it;
 looking up the next item passes over unavailable items. Both stop `_NEXT_ITEM_LOOKAHEAD` items after

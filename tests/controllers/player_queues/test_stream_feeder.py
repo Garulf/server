@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from music_assistant_models.enums import MediaType, PlaybackState, QueueOption, RepeatMode
@@ -1124,3 +1124,79 @@ async def test_a_repeated_prepare_joins_a_preparation_that_skipped_ahead() -> No
     preparation.cancel()
     with pytest.raises(asyncio.CancelledError):
         await preparation
+
+
+def _prefetch_controller() -> tuple[PlayerQueuesController, SimpleNamespace, MagicMock]:
+    """Settle the player on the first song, with a cacheable track next."""
+    controller, next_item, mass = _controller_with_next_item()
+    controller._enqueue_next_item = MagicMock()  # type: ignore[method-assign]
+    data = controller._queue_data["queue-1"]
+    data.last_served_item_id = "current"
+    queue = cast("Any", data.queue)
+    queue.queue_id = "queue-1"
+    queue.current_item.duration = 180
+    queue.state = PlaybackState.PLAYING
+    queue.playback_speed = 1
+    queue.corrected_elapsed_time = 0
+    mass.streams.disk_cache.can_prefetch.return_value = True
+    mass.streams.audio.get_audio_buffer = AsyncMock()
+    return controller, next_item, mass
+
+
+async def test_prefetch_reuses_the_next_resolution_and_playback_buffer() -> None:
+    """A later handover reuses the early fill without another lookup or source."""
+    controller, next_item, mass = _prefetch_controller()
+    queue = cast("Any", controller._queue_data["queue-1"].queue)
+    queue.current_item.duration = 260
+
+    async def advance(seconds: float) -> None:
+        queue.corrected_elapsed_time += seconds
+
+    controller._preload_next_item("queue-1", "current")
+    with patch("asyncio.sleep", side_effect=advance) as sleep:
+        await mass.create_task.call_args.args[0]
+    assert [args.args[0] for args in sleep.await_args_list] == [5, 15]
+    assert mass.create_task.call_args.kwargs["task_id"] == "prepare_next_audio_buffer_queue-1"
+    await mass.create_task.call_args.args[0]
+    mass.streams.audio.get_audio_buffer.assert_awaited_once_with(
+        next_item,
+        reason="prepare_next",
+        capacity_wait_timeout=0,
+        allow_provider_match=False,
+        take_over_slots=False,
+    )
+    next_item.streamdetails.buffer = MagicMock()
+    next_item.streamdetails.buffer.is_valid.return_value = True
+    assert controller.prepare_next_audio_buffer("queue-1", "current") is None
+    cast("AsyncMock", controller.load_next_queue_item).assert_awaited_once()
+    assert mass.create_task.call_count == 2
+
+
+@pytest.mark.parametrize("change", ["stop", "pause", "skip", "edit", "session", "disabled", "busy"])
+async def test_prefetch_skips_stale_or_unavailable_tracks(change: str) -> None:
+    """Leave normal playback alone if the queue or provider changed during the delay."""
+    controller, next_item, mass = _prefetch_controller()
+    data = controller._queue_data["queue-1"]
+
+    async def change_queue(_seconds: float) -> None:
+        if change == "stop":
+            data.session_id = None
+        elif change == "pause":
+            data.queue.state = PlaybackState.PAUSED
+        elif change == "skip":
+            data.last_served_item_id = "next"
+        elif change == "edit":
+            data.items.pop()
+        elif change == "session":
+            data.session_id = "new"
+        elif change == "busy":
+            mass.streams.disk_cache.can_prefetch.return_value = False
+
+    if change == "disabled":
+        mass.streams.disk_cache.can_prefetch.return_value = False
+    controller._preload_next_item("queue-1", "current")
+    with patch("asyncio.sleep", side_effect=change_queue):
+        await mass.create_task.call_args.args[0]
+    cast("MagicMock", controller._enqueue_next_item).assert_called_once_with("queue-1", next_item)
+    mass.create_task.assert_called_once()
+    mass.streams.audio.get_audio_buffer.assert_not_awaited()
