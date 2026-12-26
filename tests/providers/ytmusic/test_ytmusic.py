@@ -1645,3 +1645,28 @@ async def test_install_packages_no_restart_warning_for_zero_padded_version(
         await provider._install_packages()
 
     assert "restart" not in caplog.text
+
+
+async def test_signed_url_cache(provider: YoutubeMusicProvider) -> None:
+    """Reuse the URL without sharing playback state or extending its lifetime."""
+    stream_format = {
+        "url": "https://example.org/a?expire=2000",
+        "format": "140",
+        "audio_ext": "m4a",
+    }
+    with (
+        patch.object(
+            provider, "_get_stream_format", AsyncMock(return_value=stream_format)
+        ) as lookup,
+        patch("music_assistant.providers.ytmusic.time.time", return_value=1000) as now,
+    ):
+        first = await provider.get_stream_details("video", MediaType.TRACK)
+        now.return_value = 1500
+        second = await provider.get_stream_details("video", MediaType.TRACK)
+        assert first is not second
+        assert first.audio_format is not second.audio_format
+        assert second.expiration == first.expiration - 500
+        lookup.assert_awaited_once_with(item_id="video")
+        now.return_value = 1950
+        await provider.get_stream_details("video", MediaType.TRACK)
+        assert lookup.await_count == 2
