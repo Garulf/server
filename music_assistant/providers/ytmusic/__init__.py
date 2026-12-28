@@ -118,6 +118,7 @@ from .helpers import (
     rate_track,
     search,
 )
+from .player_cache import prepare_player_cache
 
 if TYPE_CHECKING:
     from music_assistant_models.config_entries import ProviderConfig
@@ -1624,6 +1625,8 @@ class YoutubeMusicProvider(RecommendationPayloadMixin, MusicProvider):
                     "youtube": youtube_args,
                 },
             }
+            if player_cache_dir := prepare_player_cache(self.mass.cache_path):
+                ydl_opts["cachedir"] = str(player_cache_dir)
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 had_login = _has_login_cookie(ydl.cookiejar)
                 sent = {cookie.name: cookie.value for cookie in ydl.cookiejar}

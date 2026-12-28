@@ -1,5 +1,6 @@
 """Test YouTube Music Provider."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -29,9 +30,10 @@ from tests.common import use_real_create_task
 
 
 @pytest.fixture
-def provider() -> YoutubeMusicProvider:
+def provider(tmp_path: Path) -> YoutubeMusicProvider:
     """Return a YoutubeMusicProvider instance with mocked dependencies."""
     mass = AsyncMock()
+    mass.cache_path = str(tmp_path)
     # force a cache miss so the cached raw fetches always run
     mass.cache.get_with_freshness = AsyncMock(return_value=(None, False, False))
     use_real_create_task(mass)
@@ -1157,6 +1159,51 @@ async def test_stream_profile_sets_youtube_extractor_args(
     assert received == [
         {"skip": ["translated_subs", "dash"], "player_client": ["web_music"], **extra_args}
     ]
+
+
+@pytest.mark.parametrize(
+    ("cache_dir", "expected"),
+    [
+        (Path("/cache/players"), "/cache/players"),
+        # without the player cache yt-dlp keeps its own default directory
+        (None, None),
+    ],
+)
+async def test_stream_lookup_passes_the_player_cache_to_ytdlp(
+    provider: YoutubeMusicProvider, cache_dir: Path | None, expected: str | None
+) -> None:
+    """The directory of the player cache reaches yt-dlp as its cachedir."""
+    provider._netscape_cookie = ""
+    received: list[dict[str, Any]] = []
+
+    class _FakeYoutubeDL:
+        def __init__(self, opts: dict[str, Any]) -> None:
+            received.append(opts)
+            self.cookiejar: list[SimpleNamespace] = []
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def extract_info(self, url: str, download: bool = False) -> dict[str, Any]:
+            return {"formats": []}
+
+        def build_format_selector(self, spec: str) -> Any:
+            return lambda _ctx: iter([{"format_id": "141"}])
+
+    provider._yt_dlp_module = SimpleNamespace(  # type: ignore[assignment]
+        YoutubeDL=_FakeYoutubeDL,
+        utils=SimpleNamespace(DownloadError=type("DownloadError", (Exception,), {})),
+    )
+    with patch(
+        "music_assistant.providers.ytmusic.prepare_player_cache", return_value=cache_dir
+    ) as prepare:
+        await provider._get_stream_format("dQw4w9WgXcQ")
+
+    prepare.assert_called_once_with(provider.mass.cache_path)
+    assert [opts.get("cachedir") for opts in received] == [expected]
 
 
 @pytest.mark.parametrize(
