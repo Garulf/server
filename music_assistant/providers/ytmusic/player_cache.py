@@ -9,6 +9,7 @@ import importlib
 import logging
 import shutil
 from contextlib import suppress
+from functools import cache
 from pathlib import Path
 
 from music_assistant.constants import MASS_LOGGER_NAME
@@ -16,6 +17,7 @@ from music_assistant.constants import MASS_LOGGER_NAME
 LOGGER = logging.getLogger(f"{MASS_LOGGER_NAME}.ytmusic")
 
 EJS_MODULE = "yt_dlp.extractor.youtube.jsc._builtin.ejs"
+CHALLENGE_PROVIDER_MODULE = "music_assistant.providers.ytmusic.challenge_provider"
 PLAYER_CACHE_DIR = "ytmusic_players"
 VERSION_DIR_PREFIX = "yt-dlp-"
 # about 4 MB each: the stable and fast profiles use different player variants, and YouTube
@@ -47,7 +49,18 @@ def prepare_player_cache(cache_path: str) -> Path | None:
     _remove_other_versions(root, version_dir)
     _keep_newest_files(root / version_dir / section, MAX_CACHED_PLAYERS)
     solver._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+    _use_loaded_players()
     return root / version_dir
+
+
+@cache
+def _use_loaded_players() -> None:
+    """Let yt-dlp solve its challenges with the long-lived solver, if it still fits."""
+    try:
+        importlib.import_module(CHALLENGE_PROVIDER_MODULE)
+    except (ImportError, AttributeError, TypeError, AssertionError) as err:
+        # registering relies on private classes, and yt-dlp works without it
+        LOGGER.debug("yt-dlp can not use the long-lived challenge solver: %s", err)
 
 
 def _loaded_version_dir() -> str:

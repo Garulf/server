@@ -87,6 +87,7 @@ from music_assistant.models.music_provider import MusicProvider
 from music_assistant.models.recommendation_payload import RecommendationPayloadMixin
 from music_assistant.models.troubleshoot import TroubleshootProblem
 
+from .challenge_solver import CHALLENGE_SOLVER
 from .constants import UPLOAD_ALBUM_ID_PREFIX, UPLOAD_ARTIST_ID_PREFIX
 from .helpers import (
     YTMSearchFilter,
@@ -331,6 +332,12 @@ class YoutubeMusicProvider(RecommendationPayloadMixin, MusicProvider):
             self.language = "en"
         if not await self._user_has_ytm_premium():
             raise LoginFailed("User does not have Youtube Music Premium")
+
+    async def unload(self, is_removed: bool = False) -> None:
+        """Handle unload of the provider."""
+        # shared by all instances, another one that still needs it starts it again
+        await asyncio.to_thread(CHALLENGE_SOLVER.stop)
+        await super().unload(is_removed)
 
     async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:
         """Handle a config update."""

@@ -10,7 +10,9 @@ from unittest.mock import patch
 
 import pytest
 
+from music_assistant.providers.ytmusic import player_cache
 from music_assistant.providers.ytmusic.player_cache import (
+    CHALLENGE_PROVIDER_MODULE,
     EJS_MODULE,
     MAX_CACHED_PLAYERS,
     PLAYER_CACHE_DIR,
@@ -34,9 +36,12 @@ def yt_dlp_modules(solver: SimpleNamespace) -> Iterator[dict[str, Any]]:
         EJS_MODULE: SimpleNamespace(EJSBaseJCP=solver),
         "yt_dlp.version": SimpleNamespace(__version__="2026.12.12"),
         "yt_dlp_ejs": SimpleNamespace(version="0.9.0"),
+        CHALLENGE_PROVIDER_MODULE: SimpleNamespace(),
     }
+    player_cache._use_loaded_players.cache_clear()
     with patch.dict("sys.modules", modules):
         yield modules
+    player_cache._use_loaded_players.cache_clear()
 
 
 def _store_player(section_dir: Path, name: str, modified_at: int) -> Path:
@@ -93,6 +98,22 @@ def test_missing_private_api_is_harmless(
     assert not getattr(solver, "_ENABLE_PREPROCESSED_PLAYER_CACHE", False)
     assert old_version.is_dir()
     assert [record.levelno for record in caplog.records] == [logging.DEBUG]
+
+
+@pytest.mark.usefixtures("yt_dlp_modules")
+def test_cache_works_without_the_long_lived_solver(
+    solver: SimpleNamespace, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A yt-dlp that the long-lived solver does not fit still caches its players."""
+    with (
+        patch.dict("sys.modules", {CHALLENGE_PROVIDER_MODULE: None}),
+        caplog.at_level(logging.DEBUG, logger="music_assistant"),
+    ):
+        assert prepare_player_cache(str(tmp_path)) is not None
+        assert prepare_player_cache(str(tmp_path)) is not None
+
+    assert solver._ENABLE_PREPROCESSED_PLAYER_CACHE is True
+    assert len(caplog.records) == 1
 
 
 @pytest.mark.usefixtures("yt_dlp_modules")
