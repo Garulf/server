@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -97,13 +98,38 @@ def test_reservations_and_truncated_files(tmp_path: Path) -> None:
     assert not list(tmp_path.iterdir())
 
 
+@dataclass
+class AudioServer:
+    """How the local audio server answers, and the Range header of each request it got."""
+
+    status: int = 200
+    content_range: str | None = None
+    rejects_range: bool = False
+    requested_ranges: list[str | None] = field(default_factory=list)
+
+
 @pytest.fixture
-async def playback(tmp_path: Path) -> AsyncGenerator[tuple[MagicMock, MagicMock, StreamDetails]]:
+def audio_server() -> AudioServer:
+    """Provide an audio server that ignores the Range header."""
+    return AudioServer()
+
+
+@pytest.fixture
+async def playback(
+    tmp_path: Path, audio_server: AudioServer
+) -> AsyncGenerator[tuple[MagicMock, MagicMock, StreamDetails]]:
     """Provide a local encoded response and an enabled provider."""
 
     async def handler(request: web.Request) -> web.Response:
         assert "signed=%2F" in request.raw_path
-        return web.Response(body=BODY, content_type="audio/mp4")
+        requested_range = request.headers.get("Range")
+        audio_server.requested_ranges.append(requested_range)
+        if audio_server.rejects_range and requested_range:
+            return web.Response(status=416)
+        response = web.Response(status=audio_server.status, body=BODY, content_type="audio/mp4")
+        if audio_server.content_range is not None:
+            response.headers["Content-Range"] = audio_server.content_range
+        return response
 
     app = web.Application()
     app.router.add_get("/audio", handler)
@@ -138,6 +164,77 @@ async def _play(cache: AudioDiskCache, details: StreamDetails) -> None:
     async for chunk in source:
         result.extend(chunk)
     assert result == BODY
+
+
+async def _assert_replays_from_disk(cache: AudioDiskCache, details: StreamDetails) -> None:
+    source = await cache.resolve(details, 0)
+    assert isinstance(source, CachedInput)
+    with source.file:
+        assert await asyncio.to_thread(source.file.read) == BODY
+
+
+async def test_full_response_to_a_range_request_is_stored(
+    playback: tuple[MagicMock, MagicMock, StreamDetails], audio_server: AudioServer
+) -> None:
+    """Store a response that ignores the requested range."""
+    mass, _, details = playback
+    cache = mass.streams.disk_cache
+    await _play(cache, details)
+    assert audio_server.requested_ranges == ["bytes=0-"]
+    await _assert_replays_from_disk(cache, details)
+
+
+async def test_partial_response_with_the_complete_file_is_stored(
+    playback: tuple[MagicMock, MagicMock, StreamDetails], audio_server: AudioServer
+) -> None:
+    """Store a partial response whose range spans the whole file."""
+    mass, _, details = playback
+    cache = mass.streams.disk_cache
+    audio_server.status = 206
+    audio_server.content_range = f"bytes 0-{len(BODY) - 1}/{len(BODY)}"
+    await _play(cache, details)
+    await _assert_replays_from_disk(cache, details)
+    assert audio_server.requested_ranges == ["bytes=0-"]
+
+
+@pytest.mark.parametrize(
+    "content_range",
+    [
+        pytest.param(f"bytes 0-{len(BODY) - 1}/{len(BODY) + 1}", id="ends early"),
+        pytest.param(f"bytes 1-{len(BODY)}/{len(BODY) + 1}", id="starts late"),
+        pytest.param(f"bytes 0-{len(BODY)}/{len(BODY) + 1}", id="differs from content length"),
+        pytest.param(f"bytes 0-{len(BODY) - 1}/*", id="unknown total"),
+        pytest.param(f"bytes */{len(BODY)}", id="unknown range"),
+        pytest.param(f"bytes 0-{len(BODY) - 1}/{'9' * 5000}", id="oversized total"),
+        pytest.param("bytes 0-x/y", id="not numeric"),
+        pytest.param("", id="empty"),
+        pytest.param(None, id="missing"),
+    ],
+)
+async def test_partial_response_without_the_complete_file_only_plays(
+    playback: tuple[MagicMock, MagicMock, StreamDetails],
+    audio_server: AudioServer,
+    content_range: str | None,
+) -> None:
+    """Play a partial response that is not provably complete without storing it."""
+    mass, _, details = playback
+    cache = mass.streams.disk_cache
+    audio_server.status = 206
+    audio_server.content_range = content_range
+    await _play(cache, details)
+    assert await cache.usage(INSTANCE) == 0
+
+
+async def test_rejected_range_is_requested_again_without_it(
+    playback: tuple[MagicMock, MagicMock, StreamDetails], audio_server: AudioServer
+) -> None:
+    """Play and store a track of a server that refuses range requests."""
+    mass, _, details = playback
+    cache = mass.streams.disk_cache
+    audio_server.rejects_range = True
+    await _play(cache, details)
+    assert audio_server.requested_ranges == ["bytes=0-", None]
+    await _assert_replays_from_disk(cache, details)
 
 
 async def test_repeat_skips_resolution_and_supports_seek(

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
     from typing import BinaryIO
 
+    from aiohttp import ClientResponse
     from music_assistant_models.config_entries import CoreConfig
 
     from music_assistant import MusicAssistant
@@ -187,16 +188,34 @@ class AudioDiskCache:
             and details.verify_ssl
         )
 
+    async def _request(self, url: str) -> ClientResponse:
+        timeout = ClientTimeout(total=None, sock_connect=15, sock_read=60)
+        headers = {"Accept-Encoding": "identity"}
+        # YouTube limits a request without a Range header to about twice the playback speed.
+        response = await self.mass.http_session.get(
+            encoded_request_url(url), timeout=timeout, headers=headers | {"Range": "bytes=0-"}
+        )
+        if response.status != 416:
+            return response
+        response.release()
+        return await self.mass.http_session.get(
+            encoded_request_url(url), timeout=timeout, headers=headers
+        )
+
+    @staticmethod
+    def _has_complete_file(response: ClientResponse) -> bool:
+        if not (size := response.content_length):
+            return False
+        if response.status == 206:
+            content_range = response.headers.get("Content-Range", "")
+            return content_range.lower() == f"bytes 0-{size - 1}/{size}"
+        return response.status == 200
+
     async def _stream(
         self, store: TrackStore, key: TrackKey, limits: Limits, details: StreamDetails
     ) -> AsyncGenerator[bytes]:
         assert isinstance(details.path, str)
-        timeout = ClientTimeout(total=None, sock_connect=15, sock_read=60)
-        async with self.mass.http_session.get(
-            encoded_request_url(details.path),
-            timeout=timeout,
-            headers={"Accept-Encoding": "identity"},
-        ) as response:
+        async with await self._request(details.path) as response:
             if response.status >= 400:
                 raise AudioError(f"Audio server returned HTTP {response.status}")
             entry = Entry(
@@ -206,9 +225,8 @@ class AudioDiskCache:
             writing = False
             try:
                 if (
-                    response.status == 200
+                    self._has_complete_file(response)
                     and not response.content_type.startswith(("text/", "application/json"))
-                    and entry.size
                     and not response.headers.get("Content-Encoding")
                 ):
                     try:
