@@ -104,13 +104,12 @@ async def test_server_info(mass: MusicAssistant) -> None:
     assert server_info.internal_url == mass.webserver.base_url
     assert server_info.external_url is None
     assert server_info.has_remote_access is False
+
+
+async def test_server_info_hides_unsupported_install(mass: MusicAssistant) -> None:
+    """Test that clients are not told to warn about a build of this fork."""
     # the test environment is not the official release image
-    assert server_info.unsupported_install is True
-
-
-async def test_server_info_reports_official_build(mass: MusicAssistant) -> None:
-    """Test that the official release image is reported as a supported installation."""
-    mass.build_info = {"version": "2.11.0"}
+    assert mass.unsupported_install is True
 
     assert mass.get_server_info().unsupported_install is False
 
